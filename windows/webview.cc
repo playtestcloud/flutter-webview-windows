@@ -132,6 +132,12 @@ void Webview::OnHttpAuthRequested(HttpAuthRequestedCallback callback) {
   });
 }
 
+void Webview::OnProcessFailed(ProcessFailedCallback callback) {
+  host_->RunOnSta([this, callback = std::move(callback)]() mutable {
+    process_failed_callback_ = std::move(callback);
+  });
+}
+
 void Webview::RegisterHttpAuthHandler() {
   auto webview10 = webview_.try_query<ICoreWebView2_10>();
   if (!webview10) return;

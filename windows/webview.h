@@ -231,9 +231,7 @@ class Webview {
     contains_fullscreen_element_changed_callback_ = std::move(callback);
   }
 
-  void OnProcessFailed(ProcessFailedCallback callback) {
-    process_failed_callback_ = std::move(callback);
-  }
+  void OnProcessFailed(ProcessFailedCallback callback);
 
  private:
   struct PendingHttpAuth {
