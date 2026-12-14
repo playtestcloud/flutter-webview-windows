@@ -28,6 +28,7 @@ constexpr auto kMethodRemoveScriptToExecuteOnDocumentCreated =
 constexpr auto kMethodExecuteScript = "executeScript";
 constexpr auto kMethodPostWebMessage = "postWebMessage";
 constexpr auto kMethodSetSize = "setSize";
+constexpr auto kMethodSetPosition = "setPosition";
 constexpr auto kMethodSetCursorPos = "setCursorPos";
 constexpr auto kMethodSetPointerUpdate = "setPointerUpdate";
 constexpr auto kMethodSetPointerButton = "setPointerButton";
@@ -130,7 +131,7 @@ static const std::string& GetCursorName(const HCURSOR cursor) {
     initialized = true;
     for (const auto& pair : mappings) {
       HCURSOR cursor_handle = LoadCursor(nullptr, pair.second);
-      if (cursor_handle) {
+      if (cursor_handle || !pair.second) {
         cursors[cursor_handle] = pair.first;
       }
     }
@@ -553,6 +554,16 @@ void WebviewBridge::HandleMethodCall(
                                static_cast<float>(scale_factor));
 
       texture_bridge_->Start();
+      return result->Success();
+    }
+    return result->Error(kErrorInvalidArgs);
+  }
+
+  // setPosition: [double x, double y]
+  if (method_name.compare(kMethodSetPosition) == 0) {
+    const auto point = GetPointFromArgs(method_call.arguments());
+    if (point) {
+      webview_->SetPosition(point->first, point->second);
       return result->Success();
     }
     return result->Error(kErrorInvalidArgs);

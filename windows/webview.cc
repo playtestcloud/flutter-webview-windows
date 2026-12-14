@@ -2,6 +2,7 @@
 
 #include <wrl.h>
 
+#include <cmath>
 #include <format>
 #include <iostream>
 #include <winerror.h>
@@ -370,11 +371,7 @@ void Webview::RegisterEventHandlers() {
       Callback<ICoreWebView2CursorChangedEventHandler>(
           [this](ICoreWebView2CompositionController* sender,
                  IUnknown* args) -> HRESULT {
-            HCURSOR cursor;
-            if (cursor_changed_callback_ &&
-                sender->get_Cursor(&cursor) == S_OK) {
-              cursor_changed_callback_(cursor);
-            }
+            ReportCursor();
             return S_OK;
           })
           .Get(),
@@ -537,6 +534,8 @@ void Webview::SetSurfaceSize(size_t width, size_t height, float scale_factor) {
   bounds.bottom = static_cast<LONG>(scaled_height);
 
   surface_->put_Size({scaled_width, scaled_height});
+  SetWindowPos(hwnd_, nullptr, 0, 0, bounds.right, bounds.bottom,
+               SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
   host_->RunOnSta([this, scale_factor, bounds]() {
     webview_controller_->put_RasterizationScale(scale_factor);
     if (webview_controller_->put_Bounds(bounds) != S_OK) {
@@ -547,6 +546,53 @@ void Webview::SetSurfaceSize(size_t width, size_t height, float scale_factor) {
   if (surface_size_changed_callback_) {
     surface_size_changed_callback_(width, height);
   }
+}
+
+void Webview::SetPosition(double x, double y) {
+  if (!IsValid()) return;
+
+  position_x_ = x;
+  position_y_ = y;
+  SetWindowPos(hwnd_, nullptr, std::lround(x), std::lround(y), 0, 0,
+               SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+  NotifyWindowMoved();
+}
+
+void Webview::NotifyWindowMoved() {
+  if (!IsValid()) return;
+  host_->PostToSta(
+      [this]() { webview_controller_->NotifyParentWindowPositionChanged(); });
+}
+
+// Rounds in window coordinates to get back the exact pixel of the OS cursor.
+POINT Webview::ToWebviewPixels(double x, double y) const {
+  return {std::lround(x * scale_factor_ + position_x_) -
+              std::lround(position_x_),
+          std::lround(y * scale_factor_ + position_y_) -
+              std::lround(position_y_)};
+}
+
+// WebView2 has no pointer lock event and keeps reporting the previous cursor,
+// but Chromium clips the OS cursor to an area inside the webview.
+void Webview::UpdatePointerLock() {
+  RECT clip;
+  RECT bounds;
+  if (!GetClipCursor(&clip) || !GetWindowRect(hwnd_, &bounds)) return;
+  const bool locked = clip.left > bounds.left && clip.top > bounds.top &&
+                      clip.right < bounds.right && clip.bottom < bounds.bottom;
+  if (locked == is_pointer_locked_) return;
+  is_pointer_locked_ = locked;
+  ReportCursor();
+}
+
+void Webview::ReportCursor() {
+  if (!cursor_changed_callback_) return;
+  HCURSOR cursor = nullptr;
+  if (!is_pointer_locked_ &&
+      FAILED(composition_controller_->get_Cursor(&cursor))) {
+    return;
+  }
+  cursor_changed_callback_(cursor);
 }
 
 bool Webview::OpenDevTools() {
@@ -631,13 +677,12 @@ bool Webview::SetZoomFactor(double factor) {
 void Webview::SetCursorPos(double x, double y) {
   if (!IsValid()) return;
 
-  POINT point;
-  point.x = static_cast<LONG>(x * scale_factor_);
-  point.y = static_cast<LONG>(y * scale_factor_);
+  const POINT point = ToWebviewPixels(x, y);
   last_cursor_pos_ = point;
 
   auto vk_state = virtual_keys_.state();
   host_->RunOnSta([this, point, vk_state]() {
+    UpdatePointerLock();
     composition_controller_->SendMouseInput(
         COREWEBVIEW2_MOUSE_EVENT_KIND::COREWEBVIEW2_MOUSE_EVENT_KIND_MOVE,
         vk_state, 0, point);
@@ -678,9 +723,7 @@ void Webview::SetPointerUpdate(int32_t pointer,
       break;
   }
 
-  POINT point;
-  point.x = static_cast<LONG>(x * scale_factor_);
-  point.y = static_cast<LONG>(y * scale_factor_);
+  const POINT point = ToWebviewPixels(x, y);
 
   RECT rect;
   rect.left = point.x - 2;

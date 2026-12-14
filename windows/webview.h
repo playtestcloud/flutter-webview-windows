@@ -148,6 +148,8 @@ class Webview {
   bool IsValid() { return is_valid_; }
 
   void SetSurfaceSize(size_t width, size_t height, float scale_factor);
+  void SetPosition(double x, double y);
+  void NotifyWindowMoved();
   void SetCursorPos(double x, double y);
   void SetPointerUpdate(int32_t pointer, WebviewPointerEventKind eventKind,
                         double x, double y, double size, double pressure);
@@ -256,7 +258,10 @@ class Webview {
   wil::com_ptr<ICoreWebView2DevToolsProtocolEventReceiver>
       devtools_protocol_event_receiver_;
   wil::com_ptr<ICoreWebView2Settings2> settings2_;
+  double position_x_ = 0;
+  double position_y_ = 0;
   POINT last_cursor_pos_ = {0, 0};
+  bool is_pointer_locked_ = false;
   VirtualKeyState virtual_keys_;
   WebviewPopupWindowPolicy popup_window_policy_ =
       WebviewPopupWindowPolicy::Allow;
@@ -293,4 +298,7 @@ class Webview {
   void RegisterEventHandlers();
   void EnableSecurityUpdates();
   void SendScroll(double offset, bool horizontal);
+  POINT ToWebviewPixels(double x, double y) const;
+  void UpdatePointerLock();
+  void ReportCursor();
 };

@@ -60,6 +60,7 @@ class WebviewWindowsPlugin : public flutter::Plugin {
   std::unordered_map<int64_t, std::unique_ptr<WebviewBridge>> instances_;
 
   WNDCLASS window_class_ = {};
+  int window_proc_id_;
   flutter::TextureRegistrar* textures_;
   flutter::BinaryMessenger* messenger_;
 
@@ -98,9 +99,21 @@ WebviewWindowsPlugin::WebviewWindowsPlugin(
   window_class_.lpszClassName = L"FlutterWebviewMessage";
   window_class_.lpfnWndProc = &DefWindowProc;
   RegisterClass(&window_class_);
+
+  window_proc_id_ = registrar_->RegisterTopLevelWindowProcDelegate(
+      [this](HWND hwnd, UINT message, WPARAM wparam,
+             LPARAM lparam) -> std::optional<LRESULT> {
+        if (message == WM_WINDOWPOSCHANGED) {
+          for (const auto& [id, bridge] : instances_) {
+            bridge->NotifyWindowMoved();
+          }
+        }
+        return std::nullopt;
+      });
 }
 
 WebviewWindowsPlugin::~WebviewWindowsPlugin() {
+  registrar_->UnregisterTopLevelWindowProcDelegate(window_proc_id_);
   instances_.clear();
   UnregisterClass(window_class_.lpszClassName, nullptr);
 }
@@ -194,9 +207,12 @@ void WebviewWindowsPlugin::CreateWebviewInstance(
     }
   }
 
-  auto hwnd =
-      CreateWindowEx(0, window_class_.lpszClassName, L"", 0, 0, 0, 0, 0,
-                     HWND_MESSAGE, nullptr, window_class_.hInstance, nullptr);
+  const auto view = registrar_->GetView();
+  // Hidden, so the Flutter view below it keeps receiving the mouse input.
+  auto hwnd = CreateWindowEx(
+      0, window_class_.lpszClassName, L"", view ? WS_CHILD : 0, 0, 0, 0, 0,
+      view ? view->GetNativeWindow() : HWND_MESSAGE, nullptr,
+      window_class_.hInstance, nullptr);
 
   std::shared_ptr<flutter::MethodResult<flutter::EncodableValue>>
       shared_result = std::move(result);

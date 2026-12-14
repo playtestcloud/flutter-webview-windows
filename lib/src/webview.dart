@@ -661,6 +661,17 @@ class WebviewController extends ValueNotifier<WebviewValue> {
         .invokeMethod('setSize', [size.width, size.height, scaleFactor]);
   }
 
+  /// Moves the host window to the provided [position] in physical pixels,
+  /// relative to the Flutter view.
+  Future<void> _setPosition(Offset position) async {
+    if (_isDisposed) {
+      return;
+    }
+    assert(value.isInitialized);
+    return _methodChannel
+        .invokeMethod('setPosition', [position.dx, position.dy]);
+  }
+
   bool canGoBack(){
     return _canGoBack;
   }
@@ -711,6 +722,8 @@ class _WebviewState extends State<Webview> {
 
   StreamSubscription? _cursorSubscription;
 
+  Offset? _reportedPosition;
+
   @override
   void initState() {
     super.initState();
@@ -721,6 +734,7 @@ class _WebviewState extends State<Webview> {
 
     // Report initial surface size
     WidgetsBinding.instance.addPostFrameCallback((_) => _reportSurfaceSize());
+    WidgetsBinding.instance.addPostFrameCallback(_reportPosition);
 
     _cursorSubscription = _controller._cursor.listen((cursor) {
       setState(() {
@@ -848,6 +862,22 @@ class _WebviewState extends State<Webview> {
       unawaited(_controller._setSize(
           box.size, widget.scaleFactor ?? window.devicePixelRatio));
     }
+  }
+
+  // Runs after every frame, the widget can move without being resized.
+  void _reportPosition(Duration _) {
+    if (!mounted) return;
+    WidgetsBinding.instance.addPostFrameCallback(_reportPosition);
+
+    final box = _key.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !box.attached || !_controller.value.isInitialized) {
+      return;
+    }
+    final position =
+        box.localToGlobal(Offset.zero) * View.of(context).devicePixelRatio;
+    if (position == _reportedPosition) return;
+    _reportedPosition = position;
+    unawaited(_controller._setPosition(position));
   }
 
   @override
