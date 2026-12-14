@@ -701,7 +701,7 @@ class Webview extends StatefulWidget {
 
 class _WebviewState extends State<Webview> {
   final GlobalKey _key = GlobalKey();
-  final _downButtons = <int, PointerButton>{};
+  int _downButtons = 0;
 
   PointerDeviceKind _pointerKind = PointerDeviceKind.unknown;
 
@@ -769,9 +769,7 @@ class _WebviewState extends State<Webview> {
                             ev.pressure);
                         return;
                       }
-                      final button = getButton(ev.buttons);
-                      _downButtons[ev.pointer] = button;
-                      _controller._setPointerButtonState(button, true);
+                      _reportButtons(ev.buttons);
                     },
                     onPointerUp: (ev) {
                       _pointerKind = ev.kind;
@@ -784,17 +782,11 @@ class _WebviewState extends State<Webview> {
                             ev.pressure);
                         return;
                       }
-                      final button = _downButtons.remove(ev.pointer);
-                      if (button != null) {
-                        _controller._setPointerButtonState(button, false);
-                      }
+                      _reportButtons(0);
                     },
                     onPointerCancel: (ev) {
                       _pointerKind = ev.kind;
-                      final button = _downButtons.remove(ev.pointer);
-                      if (button != null) {
-                        _controller._setPointerButtonState(button, false);
-                      }
+                      _reportButtons(0);
                     },
                     onPointerMove: (ev) {
                       _pointerKind = ev.kind;
@@ -807,6 +799,7 @@ class _WebviewState extends State<Webview> {
                             ev.pressure);
                       } else {
                         _controller._setCursorPos(ev.localPosition);
+                        _reportButtons(ev.buttons);
                       }
                     },
                     onPointerSignal: (signal) {
@@ -830,6 +823,22 @@ class _WebviewState extends State<Webview> {
                         )),
                   )
                 : const SizedBox()));
+  }
+
+  // Flutter reports a button pressed while another one is held as a move event.
+  void _reportButtons(int buttons) {
+    final changed = buttons ^ _downButtons;
+    _downButtons = buttons;
+    for (final button in const [
+      kPrimaryMouseButton,
+      kSecondaryMouseButton,
+      kTertiaryButton
+    ]) {
+      if (changed & button != 0) {
+        _controller._setPointerButtonState(
+            getButton(button), buttons & button != 0);
+      }
+    }
   }
 
   void _reportSurfaceSize() async {
