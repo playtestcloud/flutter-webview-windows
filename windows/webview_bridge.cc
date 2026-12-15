@@ -368,6 +368,15 @@ void WebviewBridge::RegisterEventHandlers() {
     EmitEvent(event);
   });
 
+  webview_->OnPointerLockChanged([this](bool locked) {
+    const auto event = flutter::EncodableValue(flutter::EncodableMap{
+        {flutter::EncodableValue(kEventType),
+         flutter::EncodableValue("pointerLockChanged")},
+        {flutter::EncodableValue(kEventValue), flutter::EncodableValue(locked)},
+    });
+    EmitEvent(event);
+  });
+
   webview_->OnWebMessageReceived([this](const std::string& message) {
     const auto event = flutter::EncodableValue(
         flutter::EncodableMap{{flutter::EncodableValue(kEventType),

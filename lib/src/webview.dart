@@ -232,6 +232,11 @@ class WebviewController extends ValueNotifier<WebviewValue> {
   /// A stream reflecting the current cursor style.
   Stream<SystemMouseCursor> get _cursor => _cursorStreamController.stream;
 
+  final StreamController<bool> _pointerLockedStreamController =
+      StreamController<bool>.broadcast();
+
+  Stream<bool> get _pointerLocked => _pointerLockedStreamController.stream;
+
   final StreamController<dynamic> _webMessageStreamController =
       StreamController<dynamic>();
 
@@ -311,6 +316,9 @@ class WebviewController extends ValueNotifier<WebviewValue> {
             _onProcessFailedStreamController
                 .add(WebviewProcessFailure._fromMap(map['value'] as Map));
             break;
+          case 'pointerLockChanged':
+            _pointerLockedStreamController.add(map['value'] as bool);
+            break;
         }
       });
 
@@ -367,6 +375,7 @@ class WebviewController extends ValueNotifier<WebviewValue> {
       onHttpAuthRequest = null;
       await _eventStreamSubscription?.cancel();
       unawaited(_onProcessFailedStreamController.close());
+      unawaited(_pointerLockedStreamController.close());
       await _pluginChannel.invokeMethod('dispose', _textureId);
     }
     super.dispose();
@@ -721,6 +730,8 @@ class _WebviewState extends State<Webview> {
   WebviewController get _controller => widget.controller;
 
   StreamSubscription? _cursorSubscription;
+  StreamSubscription? _pointerLockSubscription;
+  OverlayEntry? _pointerLockOverlay;
 
   Offset? _reportedPosition;
 
@@ -741,6 +752,8 @@ class _WebviewState extends State<Webview> {
         _cursor = cursor;
       });
     });
+    _pointerLockSubscription = _controller._pointerLocked
+        .listen(_onPointerLockChanged, onDone: _removePointerLockOverlay);
   }
 
   @override
@@ -762,82 +775,105 @@ class _WebviewState extends State<Webview> {
         },
         child: SizeChangedLayoutNotifier(
             child: _controller.value.isInitialized
-                ? Listener(
-                    onPointerHover: (ev) {
-                      // ev.kind is for whatever reason not set to touch
-                      // even on touch input
-                      if (_pointerKind == PointerDeviceKind.touch) {
-                        // Ignoring hover events on touch for now
-                        return;
-                      }
-                      _controller._setCursorPos(ev.localPosition);
-                    },
-                    onPointerDown: (ev) {
-                      _pointerKind = ev.kind;
-                      if (ev.kind == PointerDeviceKind.touch) {
-                        _controller._setPointerUpdate(
-                            WebviewPointerEventKind.down,
-                            ev.pointer,
-                            ev.localPosition,
-                            ev.size,
-                            ev.pressure);
-                        return;
-                      }
-                      _reportButtons(ev.buttons);
-                    },
-                    onPointerUp: (ev) {
-                      _pointerKind = ev.kind;
-                      if (ev.kind == PointerDeviceKind.touch) {
-                        _controller._setPointerUpdate(
-                            WebviewPointerEventKind.up,
-                            ev.pointer,
-                            ev.localPosition,
-                            ev.size,
-                            ev.pressure);
-                        return;
-                      }
-                      _reportButtons(0);
-                    },
-                    onPointerCancel: (ev) {
-                      _pointerKind = ev.kind;
-                      if (ev.kind == PointerDeviceKind.touch) return;
-                      _reportButtons(0);
-                    },
-                    onPointerMove: (ev) {
-                      _pointerKind = ev.kind;
-                      if (ev.kind == PointerDeviceKind.touch) {
-                        _controller._setPointerUpdate(
-                            WebviewPointerEventKind.update,
-                            ev.pointer,
-                            ev.localPosition,
-                            ev.size,
-                            ev.pressure);
-                      } else {
-                        _controller._setCursorPos(ev.localPosition);
-                        _reportButtons(ev.buttons);
-                      }
-                    },
-                    onPointerSignal: (signal) {
-                      if (signal is PointerScrollEvent) {
-                        _controller._setScrollDelta(
-                            -signal.scrollDelta.dx, -signal.scrollDelta.dy);
-                      }
-                    },
-                    onPointerPanZoomUpdate: (signal) {
-                      if (signal.panDelta.dx.abs() > signal.panDelta.dy.abs()) {
-                        _controller._setScrollDelta(-signal.panDelta.dx, 0);
-                      } else {
-                        _controller._setScrollDelta(0, signal.panDelta.dy);
-                      }
-                    },
+                ? _buildPointerListener(
                     child: MouseRegion(
                         cursor: _cursor,
                         child: Texture(
                           textureId: _controller._textureId,
                           filterQuality: widget.filterQuality,
-                        )),
-                  )
+                        )))
                 : const SizedBox()));
+  }
+
+  Widget _buildPointerListener(
+      {required Widget child,
+      HitTestBehavior behavior = HitTestBehavior.deferToChild}) {
+    return Listener(
+      behavior: behavior,
+      onPointerHover: (ev) {
+        // ev.kind is for whatever reason not set to touch
+        // even on touch input
+        if (_pointerKind == PointerDeviceKind.touch) {
+          // Ignoring hover events on touch for now
+          return;
+        }
+        _controller._setCursorPos(_toLocal(ev));
+      },
+      onPointerDown: (ev) {
+        _pointerKind = ev.kind;
+        if (ev.kind == PointerDeviceKind.touch) {
+          _controller._setPointerUpdate(WebviewPointerEventKind.down,
+              ev.pointer, _toLocal(ev), ev.size, ev.pressure);
+          return;
+        }
+        _reportButtons(ev.buttons);
+      },
+      onPointerUp: (ev) {
+        _pointerKind = ev.kind;
+        if (ev.kind == PointerDeviceKind.touch) {
+          _controller._setPointerUpdate(WebviewPointerEventKind.up,
+              ev.pointer, _toLocal(ev), ev.size, ev.pressure);
+          return;
+        }
+        _reportButtons(0);
+      },
+      onPointerCancel: (ev) {
+        _pointerKind = ev.kind;
+        if (ev.kind == PointerDeviceKind.touch) return;
+        _reportButtons(0);
+      },
+      onPointerMove: (ev) {
+        _pointerKind = ev.kind;
+        if (ev.kind == PointerDeviceKind.touch) {
+          _controller._setPointerUpdate(WebviewPointerEventKind.update,
+              ev.pointer, _toLocal(ev), ev.size, ev.pressure);
+        } else {
+          _controller._setCursorPos(_toLocal(ev));
+          _reportButtons(ev.buttons);
+        }
+      },
+      onPointerSignal: (signal) {
+        if (signal is PointerScrollEvent) {
+          _controller._setScrollDelta(
+              -signal.scrollDelta.dx, -signal.scrollDelta.dy);
+        }
+      },
+      onPointerPanZoomUpdate: (signal) {
+        if (signal.panDelta.dx.abs() > signal.panDelta.dy.abs()) {
+          _controller._setScrollDelta(-signal.panDelta.dx, 0);
+        } else {
+          _controller._setScrollDelta(0, signal.panDelta.dy);
+        }
+      },
+      child: child,
+    );
+  }
+
+  // The pointer lock overlay receives events for the whole view.
+  Offset _toLocal(PointerEvent ev) {
+    final box = _key.currentContext?.findRenderObject() as RenderBox?;
+    return box == null ? ev.localPosition : box.globalToLocal(ev.position);
+  }
+
+  // As in a browser, the page that holds pointer lock gets all mouse input.
+  void _onPointerLockChanged(bool locked) {
+    _removePointerLockOverlay();
+    if (!locked || !mounted) return;
+    final overlay = Overlay.maybeOf(context, rootOverlay: true);
+    if (overlay == null) return;
+    _pointerLockOverlay = OverlayEntry(
+        builder: (_) => MouseRegion(
+            cursor: SystemMouseCursors.none,
+            child: _buildPointerListener(
+                behavior: HitTestBehavior.opaque,
+                child: const SizedBox.expand())));
+    overlay.insert(_pointerLockOverlay!);
+  }
+
+  void _removePointerLockOverlay() {
+    _pointerLockOverlay?.remove();
+    _pointerLockOverlay?.dispose();
+    _pointerLockOverlay = null;
   }
 
   // Flutter reports a button pressed while another one is held as a move event.
@@ -883,7 +919,9 @@ class _WebviewState extends State<Webview> {
 
   @override
   void dispose() {
+    _removePointerLockOverlay();
     super.dispose();
     _cursorSubscription?.cancel();
+    _pointerLockSubscription?.cancel();
   }
 }

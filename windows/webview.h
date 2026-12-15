@@ -6,6 +6,7 @@
 #include <windows.ui.composition.h>
 #include <winrt/base.h>
 
+#include <atomic>
 #include <functional>
 #include <map>
 #include <optional>
@@ -114,6 +115,7 @@ class Webview {
   typedef std::function<void(size_t width, size_t height)>
       SurfaceSizeChangedCallback;
   typedef std::function<void(const HCURSOR)> CursorChangedCallback;
+  typedef std::function<void(bool)> PointerLockChangedCallback;
   typedef std::function<void(bool)> FocusChangedCallback;
   typedef std::function<void(bool, const std::string&)>
       AddScriptToExecuteOnDocumentCreatedCallback;
@@ -150,6 +152,7 @@ class Webview {
   void SetSurfaceSize(size_t width, size_t height, float scale_factor);
   void SetPosition(double x, double y);
   void NotifyWindowMoved();
+  void UpdatePointerLock();
   void SetCursorPos(double x, double y);
   void SetPointerUpdate(int32_t pointer, WebviewPointerEventKind eventKind,
                         double x, double y, double size, double pressure);
@@ -212,6 +215,10 @@ class Webview {
     cursor_changed_callback_ = std::move(callback);
   }
 
+  void OnPointerLockChanged(PointerLockChangedCallback callback) {
+    pointer_lock_changed_callback_ = std::move(callback);
+  }
+
   void OnFocusChanged(FocusChangedCallback callback) {
     focus_changed_callback_ = std::move(callback);
   }
@@ -261,7 +268,7 @@ class Webview {
   double position_x_ = 0;
   double position_y_ = 0;
   POINT last_cursor_pos_ = {0, 0};
-  bool is_pointer_locked_ = false;
+  std::atomic<bool> is_pointer_locked_ = false;
   VirtualKeyState virtual_keys_;
   WebviewPopupWindowPolicy popup_window_policy_ =
       WebviewPopupWindowPolicy::Allow;
@@ -280,6 +287,7 @@ class Webview {
   DocumentTitleChangedCallback document_title_changed_callback_;
   SurfaceSizeChangedCallback surface_size_changed_callback_;
   CursorChangedCallback cursor_changed_callback_;
+  PointerLockChangedCallback pointer_lock_changed_callback_;
   FocusChangedCallback focus_changed_callback_;
   WebMessageReceivedCallback web_message_received_callback_;
   PermissionRequestedCallback permission_requested_callback_;
@@ -299,6 +307,5 @@ class Webview {
   void EnableSecurityUpdates();
   void SendScroll(double offset, bool horizontal);
   POINT ToWebviewPixels(double x, double y) const;
-  void UpdatePointerLock();
   void ReportCursor();
 };

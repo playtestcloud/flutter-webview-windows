@@ -575,6 +575,7 @@ POINT Webview::ToWebviewPixels(double x, double y) const {
 // WebView2 has no pointer lock event and keeps reporting the previous cursor,
 // but Chromium clips the OS cursor to an area inside the webview.
 void Webview::UpdatePointerLock() {
+  if (!IsValid()) return;
   RECT clip;
   RECT bounds;
   if (!GetClipCursor(&clip) || !GetWindowRect(hwnd_, &bounds)) return;
@@ -582,7 +583,8 @@ void Webview::UpdatePointerLock() {
                       clip.right < bounds.right && clip.bottom < bounds.bottom;
   if (locked == is_pointer_locked_) return;
   is_pointer_locked_ = locked;
-  ReportCursor();
+  host_->PostToSta([this]() { ReportCursor(); });
+  if (pointer_lock_changed_callback_) pointer_lock_changed_callback_(locked);
 }
 
 void Webview::ReportCursor() {
@@ -680,9 +682,9 @@ void Webview::SetCursorPos(double x, double y) {
   const POINT point = ToWebviewPixels(x, y);
   last_cursor_pos_ = point;
 
+  UpdatePointerLock();
   auto vk_state = virtual_keys_.state();
   host_->RunOnSta([this, point, vk_state]() {
-    UpdatePointerLock();
     composition_controller_->SendMouseInput(
         COREWEBVIEW2_MOUSE_EVENT_KIND::COREWEBVIEW2_MOUSE_EVENT_KIND_MOVE,
         vk_state, 0, point);

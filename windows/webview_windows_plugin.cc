@@ -32,6 +32,8 @@ constexpr auto kErrorCodeEnvironmentAlreadyInitialized =
 constexpr auto kErrorCodeWebviewCreationFailed = "webview_creation_failed";
 constexpr auto kErrorUnsupportedPlatform = "unsupported_platform";
 
+constexpr UINT kPointerLockCheckIntervalMs = 100;
+
 template <typename T>
 std::optional<T> GetOptionalValue(const flutter::EncodableMap& map,
                                   const std::string& key) {
@@ -61,10 +63,13 @@ class WebviewWindowsPlugin : public flutter::Plugin {
 
   WNDCLASS window_class_ = {};
   int window_proc_id_;
+  HWND pointer_lock_timer_window_ = nullptr;
   flutter::TextureRegistrar* textures_;
   flutter::BinaryMessenger* messenger_;
 
   bool InitPlatform();
+  UINT_PTR PointerLockTimerId() const;
+  void UpdatePointerLockTimer();
 
   void CreateWebviewInstance(
       std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>>);
@@ -108,6 +113,12 @@ WebviewWindowsPlugin::WebviewWindowsPlugin(
             bridge->NotifyWindowMoved();
           }
         }
+        if (message == WM_TIMER && wparam == PointerLockTimerId()) {
+          for (const auto& [id, bridge] : instances_) {
+            bridge->UpdatePointerLock();
+          }
+          return 0;
+        }
         return std::nullopt;
       });
 }
@@ -115,6 +126,7 @@ WebviewWindowsPlugin::WebviewWindowsPlugin(
 WebviewWindowsPlugin::~WebviewWindowsPlugin() {
   registrar_->UnregisterTopLevelWindowProcDelegate(window_proc_id_);
   instances_.clear();
+  UpdatePointerLockTimer();
   UnregisterClass(window_class_.lpszClassName, nullptr);
 }
 
@@ -183,6 +195,7 @@ void WebviewWindowsPlugin::HandleMethodCall(
       const auto it = instances_.find(*texture_id);
       if (it != instances_.end()) {
         instances_.erase(it);
+        UpdatePointerLockTimer();
         return result->Success();
       }
     }
@@ -238,6 +251,7 @@ void WebviewWindowsPlugin::CreateWebviewInstance(
         const auto http_auth_supported = bridge->IsHttpAuthSupported();
         auto texture_id = bridge->texture_id();
         instances_[texture_id] = std::move(bridge);
+        UpdatePointerLockTimer();
 
         auto response = flutter::EncodableValue(flutter::EncodableMap{
             {flutter::EncodableValue("textureId"),
@@ -248,6 +262,26 @@ void WebviewWindowsPlugin::CreateWebviewInstance(
 
         shared_result->Success(response);
       });
+}
+
+// Unique among the timers that the app sets on its top-level window.
+UINT_PTR WebviewWindowsPlugin::PointerLockTimerId() const {
+  return reinterpret_cast<UINT_PTR>(this);
+}
+
+void WebviewWindowsPlugin::UpdatePointerLockTimer() {
+  if (instances_.empty()) {
+    if (pointer_lock_timer_window_) {
+      KillTimer(pointer_lock_timer_window_, PointerLockTimerId());
+      pointer_lock_timer_window_ = nullptr;
+    }
+    return;
+  }
+  const auto view = registrar_->GetView();
+  if (pointer_lock_timer_window_ || !view) return;
+  pointer_lock_timer_window_ = GetAncestor(view->GetNativeWindow(), GA_ROOT);
+  SetTimer(pointer_lock_timer_window_, PointerLockTimerId(),
+           kPointerLockCheckIntervalMs, nullptr);
 }
 
 bool WebviewWindowsPlugin::InitPlatform() {
