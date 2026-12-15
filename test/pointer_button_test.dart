@@ -100,4 +100,16 @@ void main() {
       (PointerButton.secondary, false),
     ]);
   });
+
+  testWidgets('keeps held buttons when a touch is cancelled', (tester) async {
+    final touch = TestPointer(2);
+    await tester.pumpWidget(Webview(controller));
+
+    await tester.sendEventToBinding(
+        mouse.down(position, buttons: kSecondaryMouseButton));
+    await tester.sendEventToBinding(touch.down(position));
+    await tester.sendEventToBinding(touch.cancel());
+
+    expect(buttonStates, [(PointerButton.secondary, true)]);
+  });
 }

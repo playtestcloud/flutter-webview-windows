@@ -800,6 +800,7 @@ class _WebviewState extends State<Webview> {
                     },
                     onPointerCancel: (ev) {
                       _pointerKind = ev.kind;
+                      if (ev.kind == PointerDeviceKind.touch) return;
                       _reportButtons(0);
                     },
                     onPointerMove: (ev) {
