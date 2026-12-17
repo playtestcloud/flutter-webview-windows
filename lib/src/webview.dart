@@ -734,6 +734,7 @@ class _WebviewState extends State<Webview> {
   OverlayEntry? _pointerLockOverlay;
 
   Offset? _reportedPosition;
+  double? _reportedPixelRatio;
 
   @override
   void initState() {
@@ -895,9 +896,11 @@ class _WebviewState extends State<Webview> {
   void _reportSurfaceSize() async {
     final box = _key.currentContext?.findRenderObject() as RenderBox?;
     if (box != null) {
+      final pixelRatio = View.of(context).devicePixelRatio;
+      _reportedPixelRatio = pixelRatio;
       await _controller.ready;
-      unawaited(_controller._setSize(
-          box.size, widget.scaleFactor ?? window.devicePixelRatio));
+      unawaited(
+          _controller._setSize(box.size, widget.scaleFactor ?? pixelRatio));
     }
   }
 
@@ -910,8 +913,9 @@ class _WebviewState extends State<Webview> {
     if (box == null || !box.attached || !_controller.value.isInitialized) {
       return;
     }
-    final position =
-        box.localToGlobal(Offset.zero) * View.of(context).devicePixelRatio;
+    final pixelRatio = View.of(context).devicePixelRatio;
+    if (pixelRatio != _reportedPixelRatio) _reportSurfaceSize();
+    final position = box.localToGlobal(Offset.zero) * pixelRatio;
     if (position == _reportedPosition) return;
     _reportedPosition = position;
     unawaited(_controller._setPosition(position));
