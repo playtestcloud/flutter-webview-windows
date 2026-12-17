@@ -15,11 +15,13 @@ void main() {
   late WebviewController controller;
   late List<(PointerButton, bool)> buttonStates;
   late List<Offset> cursorPositions;
+  late List<String> otherInput;
   late TestPointer mouse;
 
   setUp(() async {
     buttonStates = [];
     cursorPositions = [];
+    otherInput = [];
     mouse = TestPointer(1, PointerDeviceKind.mouse);
     messenger.setMockMethodCallHandler(
         plugin,
@@ -38,6 +40,9 @@ void main() {
       } else if (call.method == 'setCursorPos') {
         arguments as List;
         cursorPositions.add(Offset(arguments[0], arguments[1]));
+      } else if (const ['setPointerUpdate', 'setScrollDelta']
+          .contains(call.method)) {
+        otherInput.add(call.method);
       }
       return null;
     });
@@ -127,7 +132,7 @@ void main() {
     late bool showWebview;
     late OverlayEntry page;
 
-    Future<void> pumpWebviewUnderButton(WidgetTester tester) {
+    Future<void> pumpWebviewUnderButton(WidgetTester tester, {Widget? child}) {
       taps = 0;
       showWebview = true;
       page = OverlayEntry(
@@ -147,6 +152,7 @@ void main() {
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTap: () => taps++,
+              child: child,
             ),
           ),
         ]),
@@ -182,7 +188,7 @@ void main() {
       await setPointerLocked(tester, true);
 
       await tester.sendEventToBinding(mouse.down(const Offset(110, 20)));
-      await tester.sendEventToBinding(mouse.move(const Offset(130, 40)));
+      await tester.sendEventToBinding(mouse.move(const Offset(112, 22)));
       await tester.sendEventToBinding(mouse.up());
       await tester.pump();
 
@@ -191,7 +197,58 @@ void main() {
         (PointerButton.primary, true),
         (PointerButton.primary, false),
       ]);
-      expect(cursorPositions, [const Offset(30, 40)]);
+      expect(cursorPositions, [const Offset(12, 22)]);
+    });
+
+    testWidgets('sends input over the webview to the page only once',
+        (tester) async {
+      await pumpWebviewUnderButton(tester);
+      await setPointerLocked(tester, true);
+
+      await tester.sendEventToBinding(mouse.hover(const Offset(300, 200)));
+      await tester.sendEventToBinding(mouse.scroll(const Offset(0, 20)));
+      await tester.sendEventToBinding(mouse.down(const Offset(300, 200)));
+      await tester.sendEventToBinding(mouse.up());
+
+      expect(cursorPositions, [const Offset(200, 200)]);
+      expect(otherInput, ['setScrollDelta']);
+      expect(buttonStates, [
+        (PointerButton.primary, true),
+        (PointerButton.primary, false),
+      ]);
+    });
+
+    testWidgets('does not scroll a list on top of the webview', (tester) async {
+      final scroll = ScrollController();
+      addTearDown(scroll.dispose);
+      await pumpWebviewUnderButton(tester,
+          child: ListView(
+              controller: scroll,
+              padding: EdgeInsets.zero,
+              children: const [SizedBox(height: 500)]));
+      await setPointerLocked(tester, true);
+
+      await tester.sendEventToBinding(mouse.hover(const Offset(110, 20)));
+      await tester.sendEventToBinding(mouse.scroll(const Offset(0, 20)));
+      await tester.pump();
+
+      expect(scroll.offset, 0);
+      expect(otherInput, ['setScrollDelta']);
+    });
+
+    testWidgets('leaves touches to the widget under the finger',
+        (tester) async {
+      await pumpWebviewUnderButton(tester);
+      await setPointerLocked(tester, true);
+
+      await tester.tapAt(const Offset(110, 20));
+      expect(taps, 1);
+      expect(otherInput, isEmpty);
+
+      await tester.tapAt(const Offset(300, 200));
+      expect(taps, 1);
+      expect(otherInput, ['setPointerUpdate', 'setPointerUpdate']);
+      expect(buttonStates, isEmpty);
     });
 
     testWidgets('gives the input back to those widgets when the lock ends',

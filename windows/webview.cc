@@ -579,8 +579,11 @@ void Webview::UpdatePointerLock() {
   RECT clip;
   RECT bounds;
   if (!GetClipCursor(&clip) || !GetWindowRect(hwnd_, &bounds)) return;
-  const bool locked = clip.left > bounds.left && clip.top > bounds.top &&
-                      clip.right < bounds.right && clip.bottom < bounds.bottom;
+  const bool is_foreground =
+      GetForegroundWindow() == GetAncestor(hwnd_, GA_ROOT);
+  const bool locked = is_foreground && clip.left > bounds.left &&
+                      clip.top > bounds.top && clip.right < bounds.right &&
+                      clip.bottom < bounds.bottom;
   if (locked == is_pointer_locked_) return;
   is_pointer_locked_ = locked;
   host_->PostToSta([this]() { ReportCursor(); });

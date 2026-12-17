@@ -735,6 +735,7 @@ class _WebviewState extends State<Webview> {
 
   Offset? _reportedPosition;
   double? _reportedPixelRatio;
+  PointerEvent? _lastEvent;
 
   @override
   void initState() {
@@ -788,10 +789,21 @@ class _WebviewState extends State<Webview> {
 
   Widget _buildPointerListener(
       {required Widget child,
-      HitTestBehavior behavior = HitTestBehavior.deferToChild}) {
+      HitTestBehavior behavior = HitTestBehavior.deferToChild,
+      bool ignoreTouch = false}) {
+    // While locked, an event can reach both the lock layer and the webview.
+    void Function(T) once<T extends PointerEvent>(void Function(T) handler) =>
+        (ev) {
+          final original = ev.original ?? ev;
+          if (identical(original, _lastEvent)) return;
+          if (ignoreTouch && ev.kind == PointerDeviceKind.touch) return;
+          _lastEvent = original;
+          handler(ev);
+        };
+
     return Listener(
       behavior: behavior,
-      onPointerHover: (ev) {
+      onPointerHover: once((ev) {
         // ev.kind is for whatever reason not set to touch
         // even on touch input
         if (_pointerKind == PointerDeviceKind.touch) {
@@ -799,8 +811,8 @@ class _WebviewState extends State<Webview> {
           return;
         }
         _controller._setCursorPos(_toLocal(ev));
-      },
-      onPointerDown: (ev) {
+      }),
+      onPointerDown: once((ev) {
         _pointerKind = ev.kind;
         if (ev.kind == PointerDeviceKind.touch) {
           _controller._setPointerUpdate(WebviewPointerEventKind.down,
@@ -808,8 +820,8 @@ class _WebviewState extends State<Webview> {
           return;
         }
         _reportButtons(ev.buttons);
-      },
-      onPointerUp: (ev) {
+      }),
+      onPointerUp: once((ev) {
         _pointerKind = ev.kind;
         if (ev.kind == PointerDeviceKind.touch) {
           _controller._setPointerUpdate(WebviewPointerEventKind.up,
@@ -817,13 +829,13 @@ class _WebviewState extends State<Webview> {
           return;
         }
         _reportButtons(0);
-      },
-      onPointerCancel: (ev) {
+      }),
+      onPointerCancel: once((ev) {
         _pointerKind = ev.kind;
         if (ev.kind == PointerDeviceKind.touch) return;
         _reportButtons(0);
-      },
-      onPointerMove: (ev) {
+      }),
+      onPointerMove: once((ev) {
         _pointerKind = ev.kind;
         if (ev.kind == PointerDeviceKind.touch) {
           _controller._setPointerUpdate(WebviewPointerEventKind.update,
@@ -832,20 +844,24 @@ class _WebviewState extends State<Webview> {
           _controller._setCursorPos(_toLocal(ev));
           _reportButtons(ev.buttons);
         }
-      },
-      onPointerSignal: (signal) {
+      }),
+      onPointerSignal: once((signal) {
         if (signal is PointerScrollEvent) {
+          if (_pointerLockOverlay != null) {
+            GestureBinding.instance.pointerSignalResolver
+                .register(signal, (_) {});
+          }
           _controller._setScrollDelta(
               -signal.scrollDelta.dx, -signal.scrollDelta.dy);
         }
-      },
-      onPointerPanZoomUpdate: (signal) {
+      }),
+      onPointerPanZoomUpdate: once((signal) {
         if (signal.panDelta.dx.abs() > signal.panDelta.dy.abs()) {
           _controller._setScrollDelta(-signal.panDelta.dx, 0);
         } else {
           _controller._setScrollDelta(0, signal.panDelta.dy);
         }
-      },
+      }),
       child: child,
     );
   }
@@ -865,9 +881,23 @@ class _WebviewState extends State<Webview> {
     _pointerLockOverlay = OverlayEntry(
         builder: (_) => MouseRegion(
             cursor: SystemMouseCursors.none,
-            child: _buildPointerListener(
-                behavior: HitTestBehavior.opaque,
-                child: const SizedBox.expand())));
+            hitTestBehavior: HitTestBehavior.translucent,
+            // A hit test cannot let only touches through, so this claims the mouse.
+            child: RawGestureDetector(
+                behavior: HitTestBehavior.translucent,
+                excludeFromSemantics: true,
+                gestures: {
+                  EagerGestureRecognizer: GestureRecognizerFactoryWithHandlers<
+                          EagerGestureRecognizer>(
+                      () => EagerGestureRecognizer(
+                          supportedDevices: {...PointerDeviceKind.values}
+                            ..remove(PointerDeviceKind.touch)),
+                      (_) {}),
+                },
+                child: _buildPointerListener(
+                    behavior: HitTestBehavior.translucent,
+                    ignoreTouch: true,
+                    child: const SizedBox.expand()))));
     overlay.insert(_pointerLockOverlay!);
   }
 
