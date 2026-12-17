@@ -593,9 +593,10 @@ void Webview::UpdatePointerLock() {
 void Webview::ReportCursor() {
   if (!cursor_changed_callback_) return;
   HCURSOR cursor = nullptr;
-  if (!is_pointer_locked_ &&
-      FAILED(composition_controller_->get_Cursor(&cursor))) {
-    return;
+  if (!is_pointer_locked_) {
+    if (FAILED(composition_controller_->get_Cursor(&cursor))) return;
+    // WebView2 also reports no cursor when the mouse was not over the page yet.
+    if (!cursor) cursor = LoadCursor(nullptr, IDC_ARROW);
   }
   cursor_changed_callback_(cursor);
 }
